@@ -1,0 +1,15 @@
+{
+  "name": "HIẾU GPS MAP",
+  "short_name": "HIẾU GPS",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#f2f5f2",
+  "theme_color": "#153d32",
+  "icons": [
+    {
+      "src": "icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    }
+  ]
+}
