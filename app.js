@@ -11,7 +11,60 @@ function chooseMap(){if(!gpsPos)return;let candidates=maps.filter(m=>contains(m,
 function showMapInfo(){$("mapInfo").textContent=active?`${active.name} · ${active.width}×${active.height}px · EPSG:${active.epsg||"?"}`:"Chưa chọn tờ bản đồ";$("crsInfo").textContent=active?`Phạm vi tọa độ bản đồ: X ${active.bbox[0].toFixed(1)}–${active.bbox[2].toFixed(1)} m; Y ${active.bbox[1].toFixed(1)}–${active.bbox[3].toFixed(1)} m.`:""}
 function renderList(){$("mapList").innerHTML="";if(!maps.length){$("mapList").textContent="Chưa có bản đồ.";return}maps.forEach(m=>{let row=document.createElement("div");row.style.cssText="display:flex;gap:8px;align-items:center;padding:8px 0;border-bottom:1px solid #e5ebe7";let b=document.createElement("button");b.textContent=(active?.id===m.id?"✓ ":"")+m.name;b.style.cssText="flex:1;text-align:left;border:0;background:#f1f6f2;padding:10px;border-radius:9px;color:#214b3b";b.onclick=()=>{active=m;scale=1;showMapInfo();renderList();draw()};let del=document.createElement("button");del.textContent="Xóa";del.onclick=async()=>{maps=maps.filter(x=>x.id!==m.id);await persistMaps();if(active?.id===m.id)active=maps[0]||null;renderList();showMapInfo();draw()};row.append(b,del);$("mapList").append(row)})}
 async function persistMaps(){await dbSet("maps",maps.map(({canvas,...m})=>m));}
-async function readFile(f){if(!window.GeoTIFF){alert("Cần mở app có Internet một lần để tải thư viện GeoTIFF.");return}try{let t=await GeoTIFF.fromBlob(f),im=await t.getImage(),ras=await im.readRasters({interleave:true}),w=im.getWidth(),h=im.getHeight(),s=im.getSamplesPerPixel(),c=document.createElement("canvas");c.width=w;c.height=h;let x=c.getContext("2d"),id=x.createImageData(w,h),lo=Infinity,hi=-Infinity,palette=null;try{palette=im.getColorMap?.()||null}catch(e){}for(let v of ras)if(Number.isFinite(v)){lo=Math.min(lo,v);hi=Math.max(hi,v)}let range=hi-lo||1;for(let i=0;i<w*h;i++){let v=ras[i*s];if(palette&&palette[0]?.length){let q=Math.max(0,Math.min(palette[0].length-1,Math.round(v)));id.data[i*4]=palette[0][q]>>8;id.data[i*4+1]=palette[1][q]>>8;id.data[i*4+2]=palette[2][q]>>8}else for(let ch=0;ch<3;ch++){let q=ras[i*s+Math.min(ch,s-1)];id.data[i*4+ch]=s===1?Math.round((q-lo)/range*255):Math.max(0,Math.min(255,q))}id.data[i*4+3]=255}x.putImageData(id,0,0);let keys=im.getGeoKeys()||{},epsg=keys.ProjectedCSTypeGeoKey||keys.GeographicTypeGeoKey||null,bbox=im.getBoundingBox(),idKey=f.name+"_"+f.size+"_"+f.lastModified,m={id:idKey,name:f.name,width:w,height:h,epsg,bbox,blob:f,canvas:c};maps=maps.filter(q=>q.id!==idKey);maps.push(m);active=m;await persistMaps();renderList();showMapInfo();draw()}catch(e){alert("Không đọc được "+f.name+": "+e.message)}}
+async function readFile(f){
+  try{
+    if(!window.GeoTIFF) throw new Error("Thư viện GeoTIFF chưa tải. Hãy mở ứng dụng khi có Internet rồi thử lại.");
+    let t;
+    if(typeof f.arrayBuffer==="function"){
+      const buf=await f.arrayBuffer();
+      t=await GeoTIFF.fromArrayBuffer(buf);
+    }else{
+      t=await GeoTIFF.fromBlob(f);
+    }
+    const im=await t.getImage();
+    const ras=await im.readRasters({interleave:true});
+    const w=im.getWidth(),h=im.getHeight(),s=im.getSamplesPerPixel();
+    if(!w||!h||!s) throw new Error("Không đọc được kích thước hoặc số kênh của ảnh TIFF.");
+    const c=document.createElement("canvas");
+    c.width=w;c.height=h;
+    const x=c.getContext("2d");
+    if(!x) throw new Error("Không tạo được vùng ảnh trên thiết bị.");
+    const id=x.createImageData(w,h);
+    let lo=Infinity,hi=-Infinity,palette=null;
+    try{palette=im.getColorMap?.()||null}catch(e){}
+    for(const v of ras) if(Number.isFinite(v)){lo=Math.min(lo,v);hi=Math.max(hi,v)}
+    const range=hi-lo||1;
+    for(let i=0;i<w*h;i++){
+      const v=ras[i*s];
+      if(palette&&palette[0]?.length){
+        const q=Math.max(0,Math.min(palette[0].length-1,Math.round(v)));
+        id.data[i*4]=palette[0][q]>>8;
+        id.data[i*4+1]=palette[1][q]>>8;
+        id.data[i*4+2]=palette[2][q]>>8;
+      }else{
+        for(let ch=0;ch<3;ch++){
+          const q=ras[i*s+Math.min(ch,s-1)];
+          id.data[i*4+ch]=s===1?Math.round((q-lo)/range*255):Math.max(0,Math.min(255,q));
+        }
+      }
+      id.data[i*4+3]=255;
+    }
+    x.putImageData(id,0,0);
+    const keys=im.getGeoKeys()||{};
+    const epsg=keys.ProjectedCSTypeGeoKey||keys.GeographicTypeGeoKey||null;
+    const bbox=im.getBoundingBox();
+    if(!bbox||bbox.length!==4||!bbox.every(Number.isFinite)) throw new Error("File TIFF không có phạm vi tọa độ hợp lệ (GeoTIFF bounding box).");
+    const idKey=f.name+"_"+f.size+"_"+f.lastModified;
+    const m={id:idKey,name:f.name,width:w,height:h,epsg,bbox,blob:f,canvas:c};
+    maps=maps.filter(q=>q.id!==idKey);
+    maps.push(m);active=m;
+    await persistMaps();renderList();showMapInfo();draw();
+  }catch(e){
+    const detail=(e&&e.message)?e.message:String(e);
+    alert("Không đọc được "+f.name+": "+detail);
+    console.error("GeoTIFF import error:",e);
+  }
+}
 async function handleFiles(list){for(const f of list)await readFile(f)}
 $("files").onchange=e=>handleFiles(e.target.files);$("files2").onchange=e=>handleFiles(e.target.files);
 $("zoomIn").onclick=()=>{scale=Math.min(12,scale*1.25);draw()};$("zoomOut").onclick=()=>{scale=Math.max(.2,scale/1.25);draw()};
